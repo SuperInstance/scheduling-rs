@@ -23,10 +23,7 @@ impl PreemptiveScheduler {
         }
 
         let mut remaining: Vec<f64> = jobs.iter().map(|j| j.processing_time).collect();
-        let mut release: Vec<f64> = jobs
-            .iter()
-            .map(|j| j.release_date.unwrap_or(0.0))
-            .collect();
+        let mut release: Vec<f64> = jobs.iter().map(|j| j.release_date.unwrap_or(0.0)).collect();
         let mut segments: Vec<PreemptiveSegment> = Vec::new();
         let mut t: f64 = 0.0;
 
@@ -102,7 +99,8 @@ impl PreemptiveScheduler {
 
     /// Compute total completion time from preemptive segments.
     pub fn total_completion_time(jobs: &[Job], segments: &[PreemptiveSegment]) -> f64 {
-        let mut completion: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut completion: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
         for seg in segments {
             let e = completion.entry(seg.job_id).or_insert(0.0_f64);
             *e = e.max(seg.end);

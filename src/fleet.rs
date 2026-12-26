@@ -4,7 +4,7 @@ use crate::job::{Schedule, ScheduledJob};
 #[derive(Debug, Clone)]
 pub struct Worker {
     pub id: usize,
-    pub capacity: f64,    // processing speed multiplier
+    pub capacity: f64,                // processing speed multiplier
     pub specializations: Vec<String>, // task types this worker can handle
 }
 
@@ -62,7 +62,8 @@ impl FleetScheduler {
         });
 
         let mut worker_loads = vec![0.0_f64; num_workers];
-        let mut task_completion: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut task_completion: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
         let mut schedule = Schedule::new(num_workers);
         let mut assigned = vec![false; tasks.len()];
 
@@ -82,9 +83,10 @@ impl FleetScheduler {
                 let task = &tasks[tidx];
 
                 // Check dependencies
-                let deps_met = task.dependencies.iter().all(|&dep_id| {
-                    task_completion.contains_key(&dep_id)
-                });
+                let deps_met = task
+                    .dependencies
+                    .iter()
+                    .all(|&dep_id| task_completion.contains_key(&dep_id));
                 if !deps_met {
                     continue;
                 }
@@ -100,7 +102,9 @@ impl FleetScheduler {
                     .min_by(|a, b| worker_loads[**a].partial_cmp(&worker_loads[**b]).unwrap())
                     .unwrap();
 
-                let dep_end = task.dependencies.iter()
+                let dep_end = task
+                    .dependencies
+                    .iter()
                     .filter_map(|d| task_completion.get(d))
                     .fold(0.0_f64, |a, &b| a.max(b));
 
@@ -152,7 +156,8 @@ impl FleetScheduler {
         }
 
         let mean: f64 = busy_time.iter().sum::<f64>() / busy_time.len() as f64;
-        let variance: f64 = busy_time.iter().map(|&b| (b - mean).powi(2)).sum::<f64>() / busy_time.len() as f64;
+        let variance: f64 =
+            busy_time.iter().map(|&b| (b - mean).powi(2)).sum::<f64>() / busy_time.len() as f64;
         variance.sqrt()
     }
 }

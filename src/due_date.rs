@@ -74,7 +74,12 @@ impl DueDateScheduler {
                 let longest_idx = accepted
                     .iter()
                     .enumerate()
-                    .max_by(|a, b| jobs[*a.1].processing_time.partial_cmp(&jobs[*b.1].processing_time).unwrap())
+                    .max_by(|a, b| {
+                        jobs[*a.1]
+                            .processing_time
+                            .partial_cmp(&jobs[*b.1].processing_time)
+                            .unwrap()
+                    })
                     .unwrap()
                     .0;
                 total_time -= jobs[accepted[longest_idx]].processing_time;
@@ -83,7 +88,10 @@ impl DueDateScheduler {
         }
 
         // Build schedule for accepted jobs (in EDD order), then append rejected
-        let mut rejected: Vec<usize> = indexed.into_iter().filter(|i| !accepted.contains(i)).collect();
+        let mut rejected: Vec<usize> = indexed
+            .into_iter()
+            .filter(|i| !accepted.contains(i))
+            .collect();
         let mut final_order = accepted;
         final_order.append(&mut rejected);
 

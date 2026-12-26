@@ -37,7 +37,10 @@ impl ParallelMachineScheduler {
 
     /// Compute lower bound on makespan: max(max_job_time, total_processing_time / m).
     pub fn makespan_lower_bound(jobs: &[Job], m: usize) -> f64 {
-        let max_job = jobs.iter().map(|j| j.processing_time).fold(0.0_f64, f64::max);
+        let max_job = jobs
+            .iter()
+            .map(|j| j.processing_time)
+            .fold(0.0_f64, f64::max);
         let total: f64 = jobs.iter().map(|j| j.processing_time).sum();
         max_job.max(total / m as f64)
     }

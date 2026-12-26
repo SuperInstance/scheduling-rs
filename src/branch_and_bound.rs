@@ -74,7 +74,15 @@ impl BranchAndBound {
             *current_cost += *current_time * w;
             current.push(idx);
 
-            Self::bb_twct(jobs, current, used, current_time, current_cost, best_cost, best_seq);
+            Self::bb_twct(
+                jobs,
+                current,
+                used,
+                current_time,
+                current_cost,
+                best_cost,
+                best_seq,
+            );
 
             current.pop();
             *current_time = old_time;
@@ -90,7 +98,10 @@ impl BranchAndBound {
         current_cost: f64,
     ) -> f64 {
         // WSPT lower bound
-        let mut items: Vec<(f64, f64)> = remaining.iter().map(|&i| (jobs[i].processing_time, jobs[i].weight)).collect();
+        let mut items: Vec<(f64, f64)> = remaining
+            .iter()
+            .map(|&i| (jobs[i].processing_time, jobs[i].weight))
+            .collect();
         items.sort_by(|a, b| (a.0 / a.1).partial_cmp(&(b.0 / b.1)).unwrap());
         let mut t = current_time;
         let mut cost = current_cost;
@@ -172,7 +183,15 @@ impl BranchAndBound {
             assignment[job_idx] = mach;
             machine_loads[mach] += jobs[job_idx].processing_time;
 
-            Self::bb_makespan(jobs, m, job_idx + 1, assignment, machine_loads, best_makespan, best_assignment);
+            Self::bb_makespan(
+                jobs,
+                m,
+                job_idx + 1,
+                assignment,
+                machine_loads,
+                best_makespan,
+                best_assignment,
+            );
 
             machine_loads[mach] -= jobs[job_idx].processing_time;
         }

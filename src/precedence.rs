@@ -68,7 +68,10 @@ impl PrecedenceScheduler {
     /// Schedule with precedence constraints using a priority rule within the topological order.
     /// At each step, among all ready jobs (all predecessors completed), pick the one
     /// with the highest priority according to SPT.
-    pub fn schedule_spt_with_precedence(jobs: &[Job], constraints: &[PrecedenceConstraint]) -> Schedule {
+    pub fn schedule_spt_with_precedence(
+        jobs: &[Job],
+        constraints: &[PrecedenceConstraint],
+    ) -> Schedule {
         let n = jobs.len();
         let mut in_degree = vec![0usize; n];
         let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -79,8 +82,9 @@ impl PrecedenceScheduler {
         }
 
         // Use a binary heap for SPT ordering among ready jobs
-        let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<(std::cmp::Reverse<OrderedFloat>, usize)>> =
-            std::collections::BinaryHeap::new();
+        let mut ready: std::collections::BinaryHeap<
+            std::cmp::Reverse<(std::cmp::Reverse<OrderedFloat>, usize)>,
+        > = std::collections::BinaryHeap::new();
 
         for i in 0..n {
             if in_degree[i] == 0 {
@@ -122,11 +126,8 @@ impl PrecedenceScheduler {
 
     /// Check if a given sequence respects all precedence constraints.
     pub fn is_valid_sequence(sequence: &[usize], constraints: &[PrecedenceConstraint]) -> bool {
-        let pos: std::collections::HashMap<usize, usize> = sequence
-            .iter()
-            .enumerate()
-            .map(|(i, &j)| (j, i))
-            .collect();
+        let pos: std::collections::HashMap<usize, usize> =
+            sequence.iter().enumerate().map(|(i, &j)| (j, i)).collect();
         for c in constraints {
             let p_before = pos.get(&c.before).copied().unwrap_or(usize::MAX);
             let p_after = pos.get(&c.after).copied().unwrap_or(usize::MAX);

@@ -52,7 +52,9 @@ impl ResourceConstrainedScheduler {
             let mut eligible: Vec<usize> = (0..n)
                 .filter(|&i| !started[i])
                 .filter(|&i| {
-                    let pred_count = (0..n).filter(|&j| successors[j].contains(&i) && !started[j]).count();
+                    let pred_count = (0..n)
+                        .filter(|&j| successors[j].contains(&i) && !started[j])
+                        .count();
                     pred_count == 0
                 })
                 .collect();
@@ -64,7 +66,11 @@ impl ResourceConstrainedScheduler {
 
             // Sort eligible by processing time (SPT-like)
             eligible.sort_by(|a, b| {
-                jobs[*a].job.processing_time.partial_cmp(&jobs[*b].job.processing_time).unwrap()
+                jobs[*a]
+                    .job
+                    .processing_time
+                    .partial_cmp(&jobs[*b].job.processing_time)
+                    .unwrap()
             });
 
             // Try to schedule the first eligible job whose resources are available

@@ -25,14 +25,18 @@ impl OpenShopScheduler {
     pub fn schedule(tasks: &[ShopTask], num_machines: usize) -> Schedule {
         let mut schedule = Schedule::new(num_machines);
         let mut machine_times = vec![0.0_f64; num_machines];
-        let mut job_end_times: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut job_end_times: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
 
         let mut remaining: Vec<usize> = (0..tasks.len()).collect();
 
         while !remaining.is_empty() {
             // Sort by processing time descending (LPT heuristic)
             remaining.sort_by(|a, b| {
-                tasks[*b].processing_time.partial_cmp(&tasks[*a].processing_time).unwrap()
+                tasks[*b]
+                    .processing_time
+                    .partial_cmp(&tasks[*a].processing_time)
+                    .unwrap()
             });
 
             // Try to schedule each remaining task
@@ -95,8 +99,10 @@ impl JobShopScheduler {
     pub fn schedule(jobs: &[JobShopJob], num_machines: usize) -> Schedule {
         let mut schedule = Schedule::new(num_machines);
         let mut machine_times = vec![0.0_f64; num_machines];
-        let mut job_progress: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        let mut job_end_times: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut job_progress: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        let mut job_end_times: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
 
         // Track which operations are still to be scheduled
         let mut remaining_ops: usize = jobs.iter().map(|j| j.operations.len()).sum();

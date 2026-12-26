@@ -1,46 +1,40 @@
 use crate::job::Job;
 use serde::{Deserialize, Serialize};
 
-/// Priority rules for sequencing jobs.
+/// Priority dispatching rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PriorityRule {
-    /// Shortest Processing Time first
+    /// Shortest Processing Time first.
     SPT,
-    /// Earliest Due Date first
+    /// Earliest Due Date first.
     EDD,
-    /// Weighted Shortest Processing Time first (ratio p_j / w_j, ascending)
+    /// Weighted Shortest Processing Time (p_j / w_j).
     WSPT,
-    /// Longest Processing Time first
+    /// Longest Processing Time first.
     LPT,
-    /// First Come First Served (by job id)
+    /// First Come First Served: by release date, then by ID.
     FCFS,
 }
 
-/// Apply a priority rule and return job indices in sequence order.
-pub fn apply_rule(jobs: &[Job], rule: PriorityRule) -> Vec<usize> {
-    let mut indexed: Vec<(usize, &Job)> = jobs.iter().enumerate().collect();
+/// Smallest first; the second number breaks ties.
+pub(crate) fn key(jobs: &[Job], rule: PriorityRule, i: usize) -> (f64, usize) {
+    let j = &jobs[i];
     match rule {
-        PriorityRule::SPT => indexed.sort_by(|a, b| {
-            a.1.processing_time
-                .partial_cmp(&b.1.processing_time)
-                .unwrap()
-        }),
-        PriorityRule::EDD => indexed.sort_by(|a, b| {
-            let da = a.1.due_date.unwrap_or(f64::INFINITY);
-            let db = b.1.due_date.unwrap_or(f64::INFINITY);
-            da.partial_cmp(&db).unwrap()
-        }),
-        PriorityRule::WSPT => indexed.sort_by(|a, b| {
-            let ra = a.1.processing_time / a.1.weight;
-            let rb = b.1.processing_time / b.1.weight;
-            ra.partial_cmp(&rb).unwrap()
-        }),
-        PriorityRule::LPT => indexed.sort_by(|a, b| {
-            b.1.processing_time
-                .partial_cmp(&a.1.processing_time)
-                .unwrap()
-        }),
-        PriorityRule::FCFS => indexed.sort_by_key(|a| a.1.id),
+        PriorityRule::SPT => (j.processing_time, i),
+        PriorityRule::EDD => (j.due_date.unwrap_or(f64::INFINITY), i),
+        PriorityRule::WSPT => (j.processing_time / j.weight, i),
+        PriorityRule::LPT => (-j.processing_time, i),
+        PriorityRule::FCFS => (j.release_date.unwrap_or(0.0), j.id),
     }
-    indexed.iter().map(|(i, _)| *i).collect()
+}
+
+/// The order of job indices under a rule, ignoring release dates for every rule
+/// but FCFS.
+pub fn apply_rule(jobs: &[Job], rule: PriorityRule) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (key(jobs, rule, a), key(jobs, rule, b));
+        x.0.total_cmp(&y.0).then(x.1.cmp(&y.1))
+    });
+    order
 }

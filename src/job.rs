@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 /// A job to be scheduled.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8,6 +9,7 @@ pub struct Job {
     pub weight: f64,
     pub due_date: Option<f64>,
     pub release_date: Option<f64>,
+    /// Carried along; no scheduler here reads it.
     pub deadline: Option<f64>,
 }
 
@@ -68,57 +70,86 @@ impl Schedule {
         }
     }
 
+    /// The latest end. NaN if any end is NaN.
     pub fn makespan(&self) -> f64 {
         self.scheduled_jobs
             .iter()
             .map(|j| j.end_time)
-            .fold(0.0_f64, f64::max)
+            .fold(0.0, |a, x| {
+                if x.is_nan() || a.is_nan() {
+                    f64::NAN
+                } else {
+                    a.max(x)
+                }
+            })
     }
 
+    /// When each job finishes: the latest end among its entries.
+    pub(crate) fn completions(&self) -> BTreeMap<usize, f64> {
+        let mut done = BTreeMap::new();
+        for s in &self.scheduled_jobs {
+            let end = done.entry(s.job_id).or_insert(s.end_time);
+            if s.end_time.is_nan() || s.end_time > *end {
+                *end = s.end_time;
+            }
+        }
+        done
+    }
+
+    /// Sum over jobs of their completion times.
     pub fn total_completion_time(&self) -> f64 {
-        self.scheduled_jobs.iter().map(|j| j.end_time).sum()
+        self.completions().values().sum()
     }
 
+    /// Sum of weight times completion. NaN if a scheduled job is not in `jobs`.
     pub fn total_weighted_completion_time(&self, jobs: &[Job]) -> f64 {
-        let job_map: std::collections::HashMap<usize, f64> =
-            jobs.iter().map(|j| (j.id, j.weight)).collect();
-        self.scheduled_jobs
+        let weight: HashMap<usize, f64> = jobs.iter().map(|j| (j.id, j.weight)).collect();
+        self.completions()
             .iter()
-            .map(|sj| sj.end_time * job_map.get(&sj.job_id).copied().unwrap_or(1.0))
+            .map(|(id, end)| end * weight.get(id).copied().unwrap_or(f64::NAN))
             .sum()
     }
 
-    pub fn max_lateness(&self, jobs: &[Job]) -> f64 {
-        let job_map: std::collections::HashMap<usize, f64> = jobs
+    /// Completion minus due date of each scheduled job that has a due date.
+    pub(crate) fn lateness<'a>(&self, jobs: &'a [Job]) -> impl Iterator<Item = f64> + 'a {
+        let due: HashMap<usize, f64> = jobs
             .iter()
-            .filter_map(|j| j.due_date.map(|dd| (j.id, dd)))
+            .filter_map(|j| j.due_date.map(|d| (j.id, d)))
             .collect();
-        self.scheduled_jobs
-            .iter()
-            .map(|sj| {
-                let due = job_map.get(&sj.job_id).copied().unwrap_or(f64::INFINITY);
-                sj.end_time - due
-            })
-            .fold(0.0_f64, f64::max)
+        self.completions()
+            .into_iter()
+            .filter_map(move |(id, end)| due.get(&id).map(|d| end - d))
     }
 
+    /// The largest lateness, negative if every job is early. 0 if no scheduled
+    /// job has a due date. NaN if not known.
+    pub fn max_lateness(&self, jobs: &[Job]) -> f64 {
+        largest(self.lateness(jobs))
+    }
+
+    /// Sum of the positive latenesses. NaN if not known.
     pub fn total_tardiness(&self, jobs: &[Job]) -> f64 {
-        let job_map: std::collections::HashMap<usize, f64> = jobs
-            .iter()
-            .filter_map(|j| j.due_date.map(|dd| (j.id, dd)))
-            .collect();
-        self.scheduled_jobs
-            .iter()
-            .map(|sj| {
-                let due = job_map.get(&sj.job_id).copied().unwrap_or(f64::INFINITY);
-                (sj.end_time - due).max(0.0)
-            })
+        self.lateness(jobs)
+            .map(|l| if l.is_nan() { l } else { l.max(0.0) })
             .sum()
     }
 
     pub fn job_order(&self) -> Vec<usize> {
         let mut jobs: Vec<_> = self.scheduled_jobs.clone();
-        jobs.sort_by(|a, b| a.start_time.partial_cmp(&b.start_time).unwrap());
+        jobs.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
         jobs.iter().map(|j| j.job_id).collect()
     }
+}
+
+/// The largest of the values, NaN if any is NaN, 0 if there are none.
+pub(crate) fn largest(values: impl Iterator<Item = f64>) -> f64 {
+    values
+        .reduce(|a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.max(b)
+            }
+        })
+        .unwrap_or(0.0)
 }

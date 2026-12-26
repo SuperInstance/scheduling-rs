@@ -108,7 +108,7 @@ mod tests {
         let edd_order = priority::apply_rule(&jobs, PriorityRule::EDD);
         let edd_ml = SingleMachineScheduler::max_lateness(&jobs, &edd_order);
         // EDD is optimal for max lateness
-        let ml_012 = SingleMachineScheduler::max_lateness(&jobs, &vec![0, 1, 2]);
+        let ml_012 = SingleMachineScheduler::max_lateness(&jobs, &[0, 1, 2]);
         assert!(edd_ml <= ml_012 + 1e-10);
     }
 
@@ -134,8 +134,7 @@ mod tests {
         ];
         let wspt_order = priority::apply_rule(&jobs, PriorityRule::WSPT);
         let wspt_twct = SingleMachineScheduler::total_weighted_completion_time(&jobs, &wspt_order);
-        let twct_012 =
-            SingleMachineScheduler::total_weighted_completion_time(&jobs, &vec![0, 1, 2]);
+        let twct_012 = SingleMachineScheduler::total_weighted_completion_time(&jobs, &[0, 1, 2]);
         assert!(wspt_twct <= twct_012 + 1e-10);
     }
 
@@ -144,7 +143,7 @@ mod tests {
     #[test]
     fn single_machine_spt_schedule() {
         let jobs = vec![Job::new(0, 5.0), Job::new(1, 2.0), Job::new(2, 3.0)];
-        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT);
+        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 3);
         // SPT order: 1, 2, 0
         assert_eq!(schedule.scheduled_jobs[0].job_id, 1);
@@ -155,7 +154,7 @@ mod tests {
     #[test]
     fn single_machine_makespan() {
         let jobs = vec![Job::new(0, 5.0), Job::new(1, 3.0)];
-        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::FCFS);
+        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::FCFS).unwrap();
         // Makespan = sum of processing times on single machine
         assert!((schedule.makespan() - 8.0).abs() < 1e-10);
     }
@@ -163,7 +162,7 @@ mod tests {
     #[test]
     fn single_machine_with_release_date() {
         let jobs = vec![Job::new(0, 3.0), Job::new(1, 2.0).with_release_date(5.0)];
-        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT);
+        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT).unwrap();
         // Job 1 (shorter) but has release date 5.0
         // SPT order: 1, 0. Job 1 starts at 5.0, ends 7.0. Job 0 starts at 7.0, ends 10.0.
         assert!((schedule.scheduled_jobs[0].start_time - 5.0).abs() < 1e-10);
@@ -179,7 +178,7 @@ mod tests {
             Job::new(2, 2.0),
             Job::new(3, 1.0),
         ];
-        let schedule = ParallelMachineScheduler::schedule_lpt(&jobs, 2);
+        let schedule = ParallelMachineScheduler::schedule_lpt(&jobs, 2).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 4);
         assert!(schedule.makespan() > 0.0);
     }
@@ -203,7 +202,7 @@ mod tests {
             Job::new(5, 2.0),
             Job::new(6, 1.0),
         ];
-        let schedule = ParallelMachineScheduler::schedule_lpt(&jobs, 3);
+        let schedule = ParallelMachineScheduler::schedule_lpt(&jobs, 3).unwrap();
         let lb = ParallelMachineScheduler::makespan_lower_bound(&jobs, 3);
         // LPT should be close to optimal (within 4/3 - 1/(3m) factor)
         assert!(schedule.makespan() <= lb * (4.0 / 3.0) + 1e-10);
@@ -217,7 +216,7 @@ mod tests {
             Job::new(2, 2.0),
             Job::new(3, 2.0),
         ];
-        let schedule = ParallelMachineScheduler::schedule_spt(&jobs, 2);
+        let schedule = ParallelMachineScheduler::schedule_spt(&jobs, 2).unwrap();
         let machines_used: std::collections::HashSet<usize> =
             schedule.scheduled_jobs.iter().map(|j| j.machine).collect();
         assert_eq!(machines_used.len(), 2);
@@ -249,7 +248,7 @@ mod tests {
                 time_b: 8.0,
             },
         ];
-        let seq = JohnsonAlgorithm::sequence(&jobs);
+        let seq = JohnsonAlgorithm::sequence(&jobs).unwrap();
         assert_eq!(seq.len(), 4);
         // Verify all jobs are present
         let mut sorted = seq.clone();
@@ -276,11 +275,11 @@ mod tests {
                 time_b: 2.0,
             },
         ];
-        let seq = JohnsonAlgorithm::sequence(&jobs);
+        let seq = JohnsonAlgorithm::sequence(&jobs).unwrap();
         let mk = JohnsonAlgorithm::makespan(&jobs, &seq);
         // Johnson's should give optimal makespan
         // Check against all permutations
-        use std::collections::BTreeSet;
+
         let all_perms = vec![
             vec![0, 1, 2],
             vec![0, 2, 1],
@@ -309,7 +308,7 @@ mod tests {
                 time_b: 4.0,
             },
         ];
-        let seq = JohnsonAlgorithm::sequence(&jobs);
+        let seq = JohnsonAlgorithm::sequence(&jobs).unwrap();
         let mk = JohnsonAlgorithm::makespan(&jobs, &seq);
         // Machine A: 3+2=5 or 2+3=5
         // For order [1,0]: A: 0->2, 1->5; B: 1 starts at max(2,2)=2, ends 6; 0 starts max(6,5)=6, ends 8
@@ -320,7 +319,7 @@ mod tests {
     #[test]
     fn johnson_empty() {
         let jobs: Vec<FlowShopJob> = vec![];
-        let seq = JohnsonAlgorithm::sequence(&jobs);
+        let seq = JohnsonAlgorithm::sequence(&jobs).unwrap();
         assert!(seq.is_empty());
     }
 
@@ -331,7 +330,7 @@ mod tests {
             time_a: 5.0,
             time_b: 3.0,
         }];
-        let seq = JohnsonAlgorithm::sequence(&jobs);
+        let seq = JohnsonAlgorithm::sequence(&jobs).unwrap();
         assert_eq!(seq, vec![0]);
         let mk = JohnsonAlgorithm::makespan(&jobs, &seq);
         assert!((mk - 8.0).abs() < 1e-10);
@@ -392,7 +391,7 @@ mod tests {
             Job::new(1, 4.0).with_weight(4.0),
             Job::new(2, 3.0).with_weight(3.0),
         ];
-        let optimal = BranchAndBound::optimize_twct(&jobs);
+        let optimal = BranchAndBound::optimize_twct(&jobs).unwrap();
         let optimal_cost = SingleMachineScheduler::total_weighted_completion_time(&jobs, &optimal);
         // Check against all permutations
         let perms = vec![
@@ -412,7 +411,7 @@ mod tests {
     #[test]
     fn bb_optimal_makespan_parallel() {
         let jobs = vec![Job::new(0, 3.0), Job::new(1, 2.0), Job::new(2, 2.0)];
-        let schedule = BranchAndBound::optimize_makespan_parallel(&jobs, 2);
+        let schedule = BranchAndBound::optimize_makespan_parallel(&jobs, 2).unwrap();
         let mk = schedule.makespan();
         let lb = ParallelMachineScheduler::makespan_lower_bound(&jobs, 2);
         assert!(mk >= lb - 1e-10);
@@ -428,14 +427,14 @@ mod tests {
     #[test]
     fn bb_empty_jobs() {
         let jobs: Vec<Job> = vec![];
-        let optimal = BranchAndBound::optimize_twct(&jobs);
+        let optimal = BranchAndBound::optimize_twct(&jobs).unwrap();
         assert!(optimal.is_empty());
     }
 
     #[test]
     fn bb_single_job() {
         let jobs = vec![Job::new(0, 5.0).with_weight(3.0)];
-        let optimal = BranchAndBound::optimize_twct(&jobs);
+        let optimal = BranchAndBound::optimize_twct(&jobs).unwrap();
         assert_eq!(optimal, vec![0]);
         let cost = SingleMachineScheduler::total_weighted_completion_time(&jobs, &optimal);
         assert!((cost - 15.0).abs() < 1e-10);
@@ -455,7 +454,7 @@ mod tests {
                 after: 2,
             },
         ];
-        let order = PrecedenceScheduler::topological_sort(3, &constraints);
+        let order = PrecedenceScheduler::topological_sort(3, &constraints).unwrap();
         assert_eq!(order.len(), 3);
         // 0 must come before 1, 1 before 2
         let pos: std::collections::HashMap<usize, usize> =
@@ -477,7 +476,7 @@ mod tests {
                 after: 1,
             },
         ];
-        let schedule = PrecedenceScheduler::schedule(&jobs, &constraints);
+        let schedule = PrecedenceScheduler::schedule(&jobs, &constraints).unwrap();
         assert!(PrecedenceScheduler::is_valid_sequence(
             &schedule.job_order(),
             &[
@@ -500,7 +499,8 @@ mod tests {
             before: 1,
             after: 2,
         }];
-        let schedule = PrecedenceScheduler::schedule_spt_with_precedence(&jobs, &constraints);
+        let schedule =
+            PrecedenceScheduler::schedule_spt_with_precedence(&jobs, &constraints).unwrap();
         let order = schedule.job_order();
         assert!(PrecedenceScheduler::is_valid_sequence(&order, &constraints));
     }
@@ -512,11 +512,11 @@ mod tests {
             after: 1,
         }];
         assert!(PrecedenceScheduler::is_valid_sequence(
-            &vec![0, 1],
+            &[0, 1],
             &constraints
         ));
         assert!(!PrecedenceScheduler::is_valid_sequence(
-            &vec![1, 0],
+            &[1, 0],
             &constraints
         ));
     }
@@ -530,7 +530,7 @@ mod tests {
             Job::new(1, 3.0).with_due_date(4.0),
             Job::new(2, 4.0).with_due_date(15.0),
         ];
-        let schedule = DueDateScheduler::minimize_max_lateness(&jobs);
+        let schedule = DueDateScheduler::minimize_max_lateness(&jobs).unwrap();
         let ml = DueDateScheduler::max_lateness(&jobs, &schedule);
         // EDD order: 1, 0, 2
         // Completion times: 3, 8, 12
@@ -544,7 +544,7 @@ mod tests {
             Job::new(0, 5.0).with_due_date(3.0),
             Job::new(1, 2.0).with_due_date(8.0),
         ];
-        let schedule = DueDateScheduler::minimize_total_tardiness(&jobs);
+        let schedule = DueDateScheduler::minimize_total_tardiness(&jobs).unwrap();
         let tt = DueDateScheduler::total_tardiness(&jobs, &schedule);
         assert!(tt >= 0.0);
     }
@@ -556,7 +556,7 @@ mod tests {
             Job::new(1, 6.0).with_due_date(6.0),
             Job::new(2, 4.0).with_due_date(15.0),
         ];
-        let schedule = DueDateScheduler::minimize_num_tardy(&jobs);
+        let schedule = DueDateScheduler::minimize_num_tardy(&jobs).unwrap();
         let num_tardy = DueDateScheduler::num_tardy(&jobs, &schedule);
         // With EDD: 1(6,dd=6), 0(11,dd=10), 2(15,dd=15) -> 1 tardy
         // Moore should remove job 0 or 1, achieving 0 or 1 tardy
@@ -569,7 +569,7 @@ mod tests {
             Job::new(0, 2.0).with_due_date(10.0),
             Job::new(1, 3.0).with_due_date(10.0),
         ];
-        let schedule = DueDateScheduler::minimize_max_lateness(&jobs);
+        let schedule = DueDateScheduler::minimize_max_lateness(&jobs).unwrap();
         let ml = DueDateScheduler::max_lateness(&jobs, &schedule);
         assert!(ml <= 0.0 + 1e-10);
     }
@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn srpt_basic() {
         let jobs = vec![Job::new(0, 5.0), Job::new(1, 3.0), Job::new(2, 2.0)];
-        let segments = PreemptiveScheduler::srpt(&jobs);
+        let segments = PreemptiveScheduler::srpt(&jobs).unwrap();
         // All jobs available at 0, so SPT order without preemption: 2,1,0
         let total_processing: f64 = segments.iter().map(|s| s.end - s.start).sum();
         assert!((total_processing - 10.0).abs() < 1e-10);
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn srpt_with_release_dates() {
         let jobs = vec![Job::new(0, 5.0), Job::new(1, 3.0).with_release_date(2.0)];
-        let segments = PreemptiveScheduler::srpt(&jobs);
+        let segments = PreemptiveScheduler::srpt(&jobs).unwrap();
         // Job 0 starts at 0, at t=2 job 1 arrives with shorter remaining (3 < 3)
         // So job 0 gets preempted at t=2, job 1 runs 2->5, job 0 resumes 5->7
         assert!(segments.len() >= 2);
@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn srpt_total_completion() {
         let jobs = vec![Job::new(0, 4.0), Job::new(1, 2.0), Job::new(2, 1.0)];
-        let segments = PreemptiveScheduler::srpt(&jobs);
+        let segments = PreemptiveScheduler::srpt(&jobs).unwrap();
         let tct = PreemptiveScheduler::total_completion_time(&jobs, &segments);
         // SRPT minimizes total completion time for preemptive case
         assert!(tct > 0.0);
@@ -609,7 +609,7 @@ mod tests {
             Job::new(0, 5.0).with_due_date(10.0),
             Job::new(1, 3.0).with_due_date(5.0),
         ];
-        let segments = PreemptiveScheduler::preemptive_edd(&jobs);
+        let segments = PreemptiveScheduler::preemptive_edd(&jobs).unwrap();
         assert_eq!(segments[0].job_id, 1); // Earlier due date first
     }
 
@@ -635,7 +635,7 @@ mod tests {
             id: 0,
             capacity: 3.0,
         }];
-        let schedule = ResourceConstrainedScheduler::schedule(&jobs, &resources, &[]);
+        let schedule = ResourceConstrainedScheduler::schedule(&jobs, &resources, &[]).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 3);
     }
 
@@ -655,7 +655,8 @@ mod tests {
             id: 0,
             capacity: 5.0,
         }];
-        let schedule = ResourceConstrainedScheduler::schedule(&jobs, &resources, &[(0, 1)]);
+        let schedule =
+            ResourceConstrainedScheduler::schedule(&jobs, &resources, &[(0, 1)]).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 2);
         // Job 1 must start after job 0
         let j0 = schedule
@@ -697,7 +698,7 @@ mod tests {
                 processing_time: 4.0,
             },
         ];
-        let schedule = OpenShopScheduler::schedule(&tasks, 2);
+        let schedule = OpenShopScheduler::schedule(&tasks, 2).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 4);
         let mk = OpenShopScheduler::makespan(&schedule);
         assert!(mk > 0.0);
@@ -717,7 +718,7 @@ mod tests {
                 processing_time: 2.0,
             },
         ];
-        let schedule = OpenShopScheduler::schedule(&tasks, 2);
+        let schedule = OpenShopScheduler::schedule(&tasks, 2).unwrap();
         // Same job can't be on two machines at once
         let j0_tasks: Vec<_> = schedule
             .scheduled_jobs
@@ -746,7 +747,7 @@ mod tests {
                 operations: vec![(1, 4.0), (0, 1.0)],
             },
         ];
-        let schedule = JobShopScheduler::schedule(&jobs, 2);
+        let schedule = JobShopScheduler::schedule(&jobs, 2).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 4);
     }
 
@@ -756,7 +757,7 @@ mod tests {
             id: 0,
             operations: vec![(0, 3.0), (1, 2.0)],
         }];
-        let schedule = JobShopScheduler::schedule(&jobs, 2);
+        let schedule = JobShopScheduler::schedule(&jobs, 2).unwrap();
         let ops: Vec<_> = schedule
             .scheduled_jobs
             .iter()
@@ -803,7 +804,7 @@ mod tests {
                 specializations: vec!["coding".to_string()],
             },
         ];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 2);
     }
 
@@ -839,7 +840,7 @@ mod tests {
                 specializations: vec!["review".to_string()],
             },
         ];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         let coding_task = schedule
             .scheduled_jobs
             .iter()
@@ -869,7 +870,7 @@ mod tests {
             capacity: 2.0, // 2x speed
             specializations: vec![],
         }];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         let task = &schedule.scheduled_jobs[0];
         // 4.0 / 2.0 = 2.0 actual time
         assert!((task.end_time - task.start_time - 2.0).abs() < 1e-10);
@@ -900,7 +901,7 @@ mod tests {
             capacity: 1.0,
             specializations: vec![],
         }];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         let t0 = schedule
             .scheduled_jobs
             .iter()
@@ -946,7 +947,7 @@ mod tests {
                 specializations: vec![],
             },
         ];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         let util = FleetScheduler::worker_utilization(&schedule);
         assert_eq!(util.len(), 2);
         // Both agents should be 100% utilized
@@ -987,7 +988,7 @@ mod tests {
                 specializations: vec![],
             },
         ];
-        let schedule = FleetScheduler::schedule(&tasks, &agents);
+        let schedule = FleetScheduler::schedule(&tasks, &agents).unwrap();
         let balance = FleetScheduler::load_balance(&schedule);
         // Perfectly balanced: std dev = 0
         assert!(balance < 1e-10);
@@ -1014,7 +1015,7 @@ mod tests {
     #[test]
     fn schedule_from_sequence() {
         let jobs = vec![Job::new(0, 3.0), Job::new(1, 5.0), Job::new(2, 2.0)];
-        let schedule = BranchAndBound::schedule_from_sequence(&jobs, &vec![2, 0, 1]);
+        let schedule = BranchAndBound::schedule_from_sequence(&jobs, &[2, 0, 1]).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 3);
         assert!((schedule.scheduled_jobs[0].start_time).abs() < 1e-10);
         assert!((schedule.scheduled_jobs[0].end_time - 2.0).abs() < 1e-10);
@@ -1038,7 +1039,7 @@ mod tests {
                 time_b: 8.0,
             },
         ];
-        let schedule = JohnsonAlgorithm::schedule(&jobs);
+        let schedule = JohnsonAlgorithm::schedule(&jobs).unwrap();
         assert_eq!(schedule.scheduled_jobs.len(), 4); // 2 jobs × 2 machines
         assert!((schedule.makespan() - 16.0).abs() < 1e-10);
     }
@@ -1077,7 +1078,7 @@ mod tests {
     #[test]
     fn empty_jobs_schedule() {
         let jobs: Vec<Job> = vec![];
-        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT);
+        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT).unwrap();
         assert!(schedule.scheduled_jobs.is_empty());
         assert!((schedule.makespan() - 0.0).abs() < 1e-10);
     }
@@ -1085,14 +1086,14 @@ mod tests {
     #[test]
     fn parallel_empty_jobs() {
         let jobs: Vec<Job> = vec![];
-        let schedule = ParallelMachineScheduler::schedule_spt(&jobs, 4);
+        let schedule = ParallelMachineScheduler::schedule_spt(&jobs, 4).unwrap();
         assert!(schedule.scheduled_jobs.is_empty());
     }
 
     #[test]
     fn single_machine_one_job() {
         let jobs = vec![Job::new(0, 7.0)];
-        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT);
+        let schedule = SingleMachineScheduler::schedule(&jobs, PriorityRule::SPT).unwrap();
         assert!((schedule.makespan() - 7.0).abs() < 1e-10);
     }
 
@@ -1117,7 +1118,7 @@ mod tests {
                 after: 3,
             },
         ];
-        let order = PrecedenceScheduler::topological_sort(4, &constraints);
+        let order = PrecedenceScheduler::topological_sort(4, &constraints).unwrap();
         assert!(PrecedenceScheduler::is_valid_sequence(&order, &constraints));
     }
 }

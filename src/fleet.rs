@@ -1,4 +1,7 @@
+use crate::check;
+use crate::error::SchedulingError;
 use crate::job::{Schedule, ScheduledJob};
+use std::collections::HashMap;
 
 /// A worker in the fleet.
 #[derive(Debug, Clone)]
@@ -23,122 +26,106 @@ pub struct FleetTask {
 pub struct FleetScheduler;
 
 impl FleetScheduler {
-    /// Schedule tasks across workers using a greedy assignment.
-    /// Respects worker specializations and minimizes makespan.
-    pub fn schedule(tasks: &[FleetTask], workers: &[Worker]) -> Schedule {
-        let num_workers = workers.len();
-        if num_workers == 0 || tasks.is_empty() {
-            return Schedule::new(num_workers);
+    /// Whenever choosing, takes the ready task with the highest priority (then
+    /// the earliest deadline) and gives it to the compatible worker that would
+    /// finish it first. A heuristic; deadlines are not guaranteed.
+    ///
+    /// A worker with no specializations takes any task.
+    pub fn schedule(tasks: &[FleetTask], workers: &[Worker]) -> Result<Schedule, SchedulingError> {
+        if !workers.is_empty() {
+            check::machines(workers.len())?;
         }
-
-        // Build assignment cost: task -> compatible workers
-        let mut task_workers: Vec<Vec<usize>> = Vec::new();
+        check::unique(tasks.iter().map(|t| t.id))?;
+        for w in workers {
+            if !(w.capacity.is_finite() && w.capacity > 0.0) {
+                return Err(SchedulingError::InvalidValue);
+            }
+        }
+        let index: HashMap<usize, usize> =
+            tasks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        let mut compatible = Vec::with_capacity(tasks.len());
         for task in tasks {
-            let compatible: Vec<usize> = workers
-                .iter()
-                .enumerate()
-                .filter(|(_, worker)| {
-                    worker.specializations.is_empty()
-                        || worker.specializations.contains(&task.task_type)
+            check::time(task.processing_time)?;
+            if task.priority.is_nan() || task.deadline.is_some_and(f64::is_nan) {
+                return Err(SchedulingError::InvalidValue);
+            }
+            if let Some(&d) = task.dependencies.iter().find(|d| !index.contains_key(d)) {
+                return Err(SchedulingError::Unknown(d));
+            }
+            let able: Vec<usize> = (0..workers.len())
+                .filter(|&w| {
+                    let s = &workers[w].specializations;
+                    s.is_empty() || s.contains(&task.task_type)
                 })
-                .map(|(i, _)| i)
                 .collect();
-            task_workers.push(compatible);
+            if able.is_empty() {
+                return Err(SchedulingError::Infeasible(task.id));
+            }
+            compatible.push(able);
         }
 
-        // Sort tasks by priority (descending) then by deadline (ascending)
-        let mut task_order: Vec<usize> = (0..tasks.len()).collect();
-        task_order.sort_by(|a, b| {
-            let pa = tasks[*a].priority;
-            let pb = tasks[*b].priority;
-            match pb.partial_cmp(&pa) {
-                Some(std::cmp::Ordering::Equal) => {
-                    let da = tasks[*a].deadline.unwrap_or(f64::INFINITY);
-                    let db = tasks[*b].deadline.unwrap_or(f64::INFINITY);
-                    da.partial_cmp(&db).unwrap()
-                }
-                other => other.unwrap(),
-            }
-        });
-
-        let mut worker_loads = vec![0.0_f64; num_workers];
-        let mut task_completion: std::collections::HashMap<usize, f64> =
-            std::collections::HashMap::new();
-        let mut schedule = Schedule::new(num_workers);
-        let mut assigned = vec![false; tasks.len()];
-
-        // Multiple passes to handle dependencies
-        let max_passes = tasks.len() * 2;
-        for _ in 0..max_passes {
-            let all_assigned = assigned.iter().all(|&a| a);
-            if all_assigned {
-                break;
-            }
-
-            for &tidx in &task_order {
-                if assigned[tidx] {
-                    continue;
-                }
-
-                let task = &tasks[tidx];
-
-                // Check dependencies
-                let deps_met = task
-                    .dependencies
-                    .iter()
-                    .all(|&dep_id| task_completion.contains_key(&dep_id));
-                if !deps_met {
-                    continue;
-                }
-
-                // Find earliest available compatible worker
-                let compatible = &task_workers[tidx];
-                if compatible.is_empty() {
-                    continue;
-                }
-
-                let best_worker = *compatible
-                    .iter()
-                    .min_by(|a, b| worker_loads[**a].partial_cmp(&worker_loads[**b]).unwrap())
-                    .unwrap();
-
-                let dep_end = task
-                    .dependencies
-                    .iter()
-                    .filter_map(|d| task_completion.get(d))
-                    .fold(0.0_f64, |a, &b| a.max(b));
-
-                let worker_available = worker_loads[best_worker];
-                let start = dep_end.max(worker_available);
-                let actual_time = task.processing_time / workers[best_worker].capacity;
-                let end = start + actual_time;
-
-                schedule.scheduled_jobs.push(ScheduledJob {
-                    job_id: task.id,
-                    start_time: start,
-                    end_time: end,
-                    machine: best_worker,
+        let mut free = vec![0.0_f64; workers.len()];
+        let mut end: Vec<Option<f64>> = vec![None; tasks.len()];
+        let mut schedule = Schedule::new(workers.len());
+        for _ in 0..tasks.len() {
+            let ready = (0..tasks.len())
+                .filter(|&i| end[i].is_none())
+                .filter_map(|i| {
+                    let after = tasks[i]
+                        .dependencies
+                        .iter()
+                        .try_fold(0.0_f64, |t, d| end[index[d]].map(|e| t.max(e)))?;
+                    Some((i, after))
+                })
+                .min_by(|&(a, _), &(b, _)| {
+                    let deadline = |i: usize| tasks[i].deadline.unwrap_or(f64::INFINITY);
+                    tasks[b]
+                        .priority
+                        .total_cmp(&tasks[a].priority)
+                        .then(deadline(a).total_cmp(&deadline(b)))
                 });
-
-                worker_loads[best_worker] = end;
-                task_completion.insert(task.id, end);
-                assigned[tidx] = true;
-            }
+            let Some((i, after)) = ready else {
+                return Err(SchedulingError::Cycle);
+            };
+            let finish = |w: usize| {
+                let start = free[w].max(after);
+                (
+                    start + tasks[i].processing_time / workers[w].capacity,
+                    start,
+                    w,
+                )
+            };
+            let Some((stop, start, worker)) = compatible[i]
+                .iter()
+                .map(|&w| finish(w))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            else {
+                return Err(SchedulingError::Infeasible(tasks[i].id));
+            };
+            schedule.scheduled_jobs.push(ScheduledJob {
+                job_id: tasks[i].id,
+                start_time: start,
+                end_time: stop,
+                machine: worker,
+            });
+            free[worker] = stop;
+            end[i] = Some(stop);
         }
-
-        schedule
+        check::finished(schedule)
     }
 
     /// Compute worker utilization (fraction of makespan each worker is busy).
     pub fn worker_utilization(schedule: &Schedule) -> Vec<f64> {
         let makespan = schedule.makespan();
         if makespan <= 0.0 {
-            return vec![0.0; schedule.num_machines];
+            return vec![0.0; schedule.num_machines.min(check::MAX_MACHINES)];
         }
 
-        let mut busy_time = vec![0.0_f64; schedule.num_machines];
+        let mut busy_time = vec![0.0_f64; schedule.num_machines.min(check::MAX_MACHINES)];
         for sj in &schedule.scheduled_jobs {
-            busy_time[sj.machine] += sj.end_time - sj.start_time;
+            if let Some(b) = busy_time.get_mut(sj.machine) {
+                *b += sj.end_time - sj.start_time;
+            }
         }
 
         busy_time.iter().map(|&b| b / makespan).collect()
@@ -146,9 +133,11 @@ impl FleetScheduler {
 
     /// Compute load balance: standard deviation of worker loads.
     pub fn load_balance(schedule: &Schedule) -> f64 {
-        let mut busy_time = vec![0.0_f64; schedule.num_machines];
+        let mut busy_time = vec![0.0_f64; schedule.num_machines.min(check::MAX_MACHINES)];
         for sj in &schedule.scheduled_jobs {
-            busy_time[sj.machine] += sj.end_time - sj.start_time;
+            if let Some(b) = busy_time.get_mut(sj.machine) {
+                *b += sj.end_time - sj.start_time;
+            }
         }
 
         if busy_time.is_empty() {

@@ -10,7 +10,9 @@
 //! scheduling.
 
 pub mod branch_and_bound;
+pub mod check;
 pub mod due_date;
+pub mod error;
 pub mod fleet;
 pub mod flow_shop;
 pub mod job;
@@ -24,6 +26,7 @@ pub mod single_machine;
 
 pub use branch_and_bound::BranchAndBound;
 pub use due_date::DueDateScheduler;
+pub use error::SchedulingError;
 pub use fleet::FleetScheduler;
 pub use flow_shop::JohnsonAlgorithm;
 pub use job::{Job, Schedule, ScheduledJob};

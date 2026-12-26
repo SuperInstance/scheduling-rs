@@ -1,218 +1,126 @@
+use crate::check;
+use crate::error::SchedulingError;
 use crate::job::{Job, Schedule, ScheduledJob};
+use crate::priority::{self, PriorityRule};
 
-/// Branch and bound for optimal single-machine scheduling.
-/// Minimizes total weighted completion time.
+/// Exact optimisers for small problems.
 pub struct BranchAndBound;
 
+/// The most search steps the makespan search takes before it gives up.
+const STEPS: u64 = 20_000_000;
+/// The most jobs the makespan search accepts.
+const MAX_JOBS: usize = 1000;
+
 impl BranchAndBound {
-    /// Find the optimal sequence minimizing total weighted completion time.
-    /// Returns job indices in optimal order.
-    pub fn optimize_twct(jobs: &[Job]) -> Vec<usize> {
-        let n = jobs.len();
-        if n <= 1 {
-            return (0..n).collect();
-        }
-        let mut best_cost = f64::INFINITY;
-        let mut best_seq: Vec<usize> = (0..n).collect();
-        let mut current: Vec<usize> = Vec::with_capacity(n);
-        let mut used = vec![false; n];
-        let mut current_time = 0.0;
-        let mut current_cost = 0.0;
-
-        Self::bb_twct(
-            jobs,
-            &mut current,
-            &mut used,
-            &mut current_time,
-            &mut current_cost,
-            &mut best_cost,
-            &mut best_seq,
-        );
-        best_seq
+    /// The order of job indices with the least total weighted completion time
+    /// on one machine. Without release dates this is exactly WSPT order
+    /// (Smith, 1956), so no search is needed.
+    pub fn optimize_twct(jobs: &[Job]) -> Result<Vec<usize>, SchedulingError> {
+        check::jobs(jobs.iter())?;
+        check::no_release_dates(jobs)?;
+        Ok(priority::apply_rule(jobs, PriorityRule::WSPT))
     }
 
-    fn bb_twct(
-        jobs: &[Job],
-        current: &mut Vec<usize>,
-        used: &mut [bool],
-        current_time: &mut f64,
-        current_cost: &mut f64,
-        best_cost: &mut f64,
-        best_seq: &mut Vec<usize>,
-    ) {
-        let n = jobs.len();
-        if current.len() == n {
-            if *current_cost < *best_cost {
-                *best_cost = *current_cost;
-                *best_seq = current.clone();
-            }
-            return;
+    /// A schedule with the least makespan on `m` identical machines. Returns
+    /// `TooLarge` if it cannot prove one within its step limit.
+    pub fn optimize_makespan_parallel(jobs: &[Job], m: usize) -> Result<Schedule, SchedulingError> {
+        check::machines(m)?;
+        check::jobs(jobs.iter())?;
+        check::no_release_dates(jobs)?;
+        if jobs.len() > MAX_JOBS {
+            return Err(SchedulingError::TooLarge);
+        }
+        let order = priority::apply_rule(jobs, PriorityRule::LPT);
+        let times: Vec<f64> = order.iter().map(|&i| jobs[i].processing_time).collect();
+        let used = m.min(jobs.len()).max(1);
+        let total: f64 = times.iter().sum();
+        let mut search = Search {
+            bound: (total / used as f64).max(times.first().copied().unwrap_or(0.0)),
+            times,
+            loads: vec![0.0; used],
+            current: vec![0; jobs.len()],
+            best: vec![0; jobs.len()],
+            best_makespan: f64::INFINITY,
+            steps: 0,
+        };
+        search.place(0, 0.0);
+        if search.steps > STEPS {
+            return Err(SchedulingError::TooLarge);
         }
 
-        // Lower bound: current_cost + remaining jobs scheduled in WSPT order
-        let remaining: Vec<usize> = (0..n).filter(|&i| !used[i]).collect();
-        let lb = Self::lower_bound_twct(jobs, &remaining, *current_time, *current_cost);
-        if lb >= *best_cost {
-            return; // prune
-        }
-
-        // Branch: try each remaining job
-        let mut candidates: Vec<usize> = remaining;
-        candidates.sort_by(|a, b| {
-            let ra = jobs[*a].processing_time / jobs[*a].weight;
-            let rb = jobs[*b].processing_time / jobs[*b].weight;
-            ra.partial_cmp(&rb).unwrap()
-        });
-
-        for idx in candidates {
-            used[idx] = true;
-            let p = jobs[idx].processing_time;
-            let w = jobs[idx].weight;
-            let old_time = *current_time;
-            let old_cost = *current_cost;
-            *current_time += p;
-            *current_cost += *current_time * w;
-            current.push(idx);
-
-            Self::bb_twct(
-                jobs,
-                current,
-                used,
-                current_time,
-                current_cost,
-                best_cost,
-                best_seq,
-            );
-
-            current.pop();
-            *current_time = old_time;
-            *current_cost = old_cost;
-            used[idx] = false;
-        }
-    }
-
-    fn lower_bound_twct(
-        jobs: &[Job],
-        remaining: &[usize],
-        current_time: f64,
-        current_cost: f64,
-    ) -> f64 {
-        // WSPT lower bound
-        let mut items: Vec<(f64, f64)> = remaining
-            .iter()
-            .map(|&i| (jobs[i].processing_time, jobs[i].weight))
-            .collect();
-        items.sort_by(|a, b| (a.0 / a.1).partial_cmp(&(b.0 / b.1)).unwrap());
-        let mut t = current_time;
-        let mut cost = current_cost;
-        for (p, w) in &items {
-            t += p;
-            cost += t * w;
-        }
-        cost
-    }
-
-    /// Find the optimal sequence minimizing makespan on parallel machines using B&B.
-    /// This is a simplified version for small instances.
-    pub fn optimize_makespan_parallel(jobs: &[Job], m: usize) -> Schedule {
-        assert!(m > 0);
-        let n = jobs.len();
-        if n == 0 {
-            return Schedule::new(m);
-        }
-
-        let mut best_makespan = f64::INFINITY;
-        let mut best_assignment: Vec<usize> = vec![0; n]; // machine assignment per job
-
-        let mut assignment = vec![0usize; n];
-        let mut machine_loads = vec![0.0_f64; m];
-
-        Self::bb_makespan(
-            jobs,
-            m,
-            0,
-            &mut assignment,
-            &mut machine_loads,
-            &mut best_makespan,
-            &mut best_assignment,
-        );
-
-        // Build schedule from best assignment
         let mut schedule = Schedule::new(m);
-        let mut machine_times = vec![0.0_f64; m];
-        // Order jobs by their assignment and schedule sequentially on each machine
-        for i in 0..n {
-            let mach = best_assignment[i];
-            let start = machine_times[mach];
-            let end = start + jobs[i].processing_time;
+        let mut free = vec![0.0_f64; used];
+        for (&i, &machine) in order.iter().zip(&search.best) {
+            let start = free[machine];
+            free[machine] = start + jobs[i].processing_time;
             schedule.scheduled_jobs.push(ScheduledJob {
                 job_id: jobs[i].id,
                 start_time: start,
-                end_time: end,
-                machine: mach,
+                end_time: free[machine],
+                machine,
             });
-            machine_times[mach] = end;
         }
-        schedule
+        check::finished(schedule)
     }
 
-    fn bb_makespan(
+    /// Runs the job indices in `sequence` on one machine.
+    pub fn schedule_from_sequence(
         jobs: &[Job],
-        m: usize,
-        job_idx: usize,
-        assignment: &mut [usize],
-        machine_loads: &mut [f64],
-        best_makespan: &mut f64,
-        best_assignment: &mut [usize],
-    ) {
-        if job_idx == jobs.len() {
-            let makespan = machine_loads.iter().cloned().fold(0.0_f64, f64::max);
-            if makespan < *best_makespan {
-                *best_makespan = makespan;
-                best_assignment.copy_from_slice(assignment);
-            }
-            return;
-        }
-
-        let current_max = machine_loads.iter().cloned().fold(0.0_f64, f64::max);
-        if current_max >= *best_makespan {
-            return; // prune
-        }
-
-        for mach in 0..m {
-            assignment[job_idx] = mach;
-            machine_loads[mach] += jobs[job_idx].processing_time;
-
-            Self::bb_makespan(
-                jobs,
-                m,
-                job_idx + 1,
-                assignment,
-                machine_loads,
-                best_makespan,
-                best_assignment,
-            );
-
-            machine_loads[mach] -= jobs[job_idx].processing_time;
-        }
-    }
-
-    /// Create a schedule from an ordered sequence of job indices on a single machine.
-    pub fn schedule_from_sequence(jobs: &[Job], sequence: &[usize]) -> Schedule {
+        sequence: &[usize],
+    ) -> Result<Schedule, SchedulingError> {
+        check::jobs(jobs.iter())?;
+        check::unique(sequence.iter().copied())?;
         let mut schedule = Schedule::new(1);
         let mut t: f64 = 0.0;
-        for &idx in sequence {
-            let job = &jobs[idx];
+        for &i in sequence {
+            let job = jobs.get(i).ok_or(SchedulingError::Unknown(i))?;
             let start = t.max(job.release_date.unwrap_or(0.0));
-            let end = start + job.processing_time;
+            t = start + job.processing_time;
             schedule.scheduled_jobs.push(ScheduledJob {
                 job_id: job.id,
                 start_time: start,
-                end_time: end,
+                end_time: t,
                 machine: 0,
             });
-            t = end;
         }
-        schedule
+        check::finished(schedule)
+    }
+}
+
+struct Search {
+    /// Processing times, longest first.
+    times: Vec<f64>,
+    loads: Vec<f64>,
+    current: Vec<usize>,
+    best: Vec<usize>,
+    best_makespan: f64,
+    /// No schedule is shorter than this.
+    bound: f64,
+    steps: u64,
+}
+
+impl Search {
+    fn place(&mut self, job: usize, makespan: f64) {
+        self.steps += 1;
+        if self.steps > STEPS || makespan >= self.best_makespan || self.best_makespan <= self.bound
+        {
+            return;
+        }
+        if job == self.times.len() {
+            self.best_makespan = makespan;
+            self.best.clone_from(&self.current);
+            return;
+        }
+        let mut order: Vec<usize> = (0..self.loads.len()).collect();
+        order.sort_by(|&a, &b| self.loads[a].total_cmp(&self.loads[b]));
+        // Machines with equal loads are interchangeable.
+        order.dedup_by(|a, b| self.loads[*a] == self.loads[*b]);
+        for machine in order {
+            let old = self.loads[machine];
+            self.loads[machine] = old + self.times[job];
+            self.current[job] = machine;
+            self.place(job + 1, makespan.max(self.loads[machine]));
+            self.loads[machine] = old;
+        }
     }
 }

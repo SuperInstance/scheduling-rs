@@ -1,54 +1,59 @@
+use crate::check;
+use crate::error::SchedulingError;
 use crate::job::{Job, Schedule, ScheduledJob};
 use crate::priority::{self, PriorityRule};
 
-/// Parallel machine scheduler.
+/// Identical parallel-machine scheduler.
 pub struct ParallelMachineScheduler;
 
 impl ParallelMachineScheduler {
-    /// Schedule jobs on `m` identical parallel machines using list scheduling.
-    /// Uses the given priority rule to order jobs, then greedily assigns each
-    /// job to the machine that becomes available earliest.
-    pub fn schedule(jobs: &[Job], m: usize, rule: PriorityRule) -> Schedule {
-        assert!(m > 0);
-        let order = priority::apply_rule(jobs, rule);
-        let mut machine_times = vec![0.0_f64; m];
+    /// List scheduling: each job, in the order `rule` gives, goes to the machine
+    /// that is free first.
+    pub fn schedule(
+        jobs: &[Job],
+        m: usize,
+        rule: PriorityRule,
+    ) -> Result<Schedule, SchedulingError> {
+        check::machines(m)?;
+        check::jobs(jobs.iter())?;
         let mut schedule = Schedule::new(m);
-
-        for idx in order {
-            let job = &jobs[idx];
-            // Pick machine with smallest load
-            let (machine, _) = machine_times
-                .iter()
-                .enumerate()
-                .min_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                .unwrap();
-            let start = machine_times[machine].max(job.release_date.unwrap_or(0.0));
-            let end = start + job.processing_time;
+        // Machines beyond the number of jobs are never needed.
+        let mut free = vec![0.0_f64; m.min(jobs.len().max(1))];
+        for i in priority::apply_rule(jobs, rule) {
+            let mut machine = 0;
+            for k in 1..free.len() {
+                if free[k] < free[machine] {
+                    machine = k;
+                }
+            }
+            let start = free[machine].max(jobs[i].release_date.unwrap_or(0.0));
+            free[machine] = start + jobs[i].processing_time;
             schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: job.id,
+                job_id: jobs[i].id,
                 start_time: start,
-                end_time: end,
+                end_time: free[machine],
                 machine,
             });
-            machine_times[machine] = end;
         }
-        schedule
+        check::finished(schedule)
     }
 
-    /// Compute lower bound on makespan: max(max_job_time, total_processing_time / m).
+    /// No schedule can finish before this. NaN if `m` is 0 or a time is not
+    /// finite.
     pub fn makespan_lower_bound(jobs: &[Job], m: usize) -> f64 {
-        let max_job = jobs.iter().map(|j| j.processing_time).fold(0.0_f64, f64::max);
+        if m == 0 || jobs.iter().any(|j| check::time(j.processing_time).is_err()) {
+            return f64::NAN;
+        }
+        let longest = jobs.iter().map(|j| j.processing_time).fold(0.0, f64::max);
         let total: f64 = jobs.iter().map(|j| j.processing_time).sum();
-        max_job.max(total / m as f64)
+        longest.max(total / m as f64)
     }
 
-    /// LPT heuristic: sort by longest processing time first, then list schedule.
-    pub fn schedule_lpt(jobs: &[Job], m: usize) -> Schedule {
+    pub fn schedule_lpt(jobs: &[Job], m: usize) -> Result<Schedule, SchedulingError> {
         Self::schedule(jobs, m, PriorityRule::LPT)
     }
 
-    /// SPT heuristic for parallel machines.
-    pub fn schedule_spt(jobs: &[Job], m: usize) -> Schedule {
+    pub fn schedule_spt(jobs: &[Job], m: usize) -> Result<Schedule, SchedulingError> {
         Self::schedule(jobs, m, PriorityRule::SPT)
     }
 }

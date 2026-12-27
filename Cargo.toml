@@ -1,14 +1,14 @@
 [package]
 name = "scheduling-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "MIT"
+exclude = ["AGENT.md", "ARCHITECTURE.md", "GETTING_STARTED.md", "PLUG_AND_PLAY.md", "memory/"]
 repository = "https://github.com/SuperInstance/scheduling-rs"
 description = "Scheduling algorithms in Rust — job scheduling, flow shop, branch and bound, priority rules, fleet scheduling"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-nalgebra = "0.33"
 
 [dev-dependencies]
 serde_json = "1"

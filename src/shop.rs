@@ -1,3 +1,5 @@
+use crate::check;
+use crate::error::SchedulingError;
 use crate::job::{Schedule, ScheduledJob};
 
 /// A job for job shop: a sequence of (machine, processing_time) operations.
@@ -22,17 +24,27 @@ pub struct OpenShopScheduler;
 impl OpenShopScheduler {
     /// Simple heuristic for open shop scheduling.
     /// Uses a greedy approach: schedule operations in order of longest remaining.
-    pub fn schedule(tasks: &[ShopTask], num_machines: usize) -> Schedule {
+    pub fn schedule(tasks: &[ShopTask], num_machines: usize) -> Result<Schedule, SchedulingError> {
+        check::machines(num_machines)?;
+        for task in tasks {
+            check::time(task.processing_time)?;
+            if task.machine >= num_machines {
+                return Err(SchedulingError::Unknown(task.machine));
+            }
+        }
         let mut schedule = Schedule::new(num_machines);
         let mut machine_times = vec![0.0_f64; num_machines];
-        let mut job_end_times: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut job_end_times: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
 
         let mut remaining: Vec<usize> = (0..tasks.len()).collect();
 
         while !remaining.is_empty() {
             // Sort by processing time descending (LPT heuristic)
             remaining.sort_by(|a, b| {
-                tasks[*b].processing_time.partial_cmp(&tasks[*a].processing_time).unwrap()
+                tasks[*b]
+                    .processing_time
+                    .total_cmp(&tasks[*a].processing_time)
             });
 
             // Try to schedule each remaining task
@@ -78,7 +90,7 @@ impl OpenShopScheduler {
             }
         }
 
-        schedule
+        check::finished(schedule)
     }
 
     /// Compute makespan for a set of scheduled tasks.
@@ -92,11 +104,21 @@ pub struct JobShopScheduler;
 
 impl JobShopScheduler {
     /// Schedule job shop using a simple greedy/dispatching approach.
-    pub fn schedule(jobs: &[JobShopJob], num_machines: usize) -> Schedule {
+    pub fn schedule(jobs: &[JobShopJob], num_machines: usize) -> Result<Schedule, SchedulingError> {
+        check::machines(num_machines)?;
+        check::unique(jobs.iter().map(|j| j.id))?;
+        for &(machine, time) in jobs.iter().flat_map(|j| &j.operations) {
+            check::time(time)?;
+            if machine >= num_machines {
+                return Err(SchedulingError::Unknown(machine));
+            }
+        }
         let mut schedule = Schedule::new(num_machines);
         let mut machine_times = vec![0.0_f64; num_machines];
-        let mut job_progress: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-        let mut job_end_times: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+        let mut job_progress: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        let mut job_end_times: std::collections::HashMap<usize, f64> =
+            std::collections::HashMap::new();
 
         // Track which operations are still to be scheduled
         let mut remaining_ops: usize = jobs.iter().map(|j| j.operations.len()).sum();
@@ -119,7 +141,7 @@ impl JobShopScheduler {
             candidates.sort_by(|a, b| {
                 let ja = jobs[a.0].operations[a.1].1;
                 let jb = jobs[b.0].operations[b.1].1;
-                ja.partial_cmp(&jb).unwrap()
+                ja.total_cmp(&jb)
             });
 
             let (jidx, op_idx) = candidates[0];
@@ -144,6 +166,6 @@ impl JobShopScheduler {
             remaining_ops -= 1;
         }
 
-        schedule
+        check::finished(schedule)
     }
 }

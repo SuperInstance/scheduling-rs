@@ -1,4 +1,7 @@
+use crate::check;
+use crate::error::SchedulingError;
 use crate::job::{Schedule, ScheduledJob};
+use std::collections::HashMap;
 
 /// A job for 2-machine flow shop: each job has processing times on machine A and machine B.
 #[derive(Debug, Clone)]
@@ -12,101 +15,66 @@ pub struct FlowShopJob {
 pub struct JohnsonAlgorithm;
 
 impl JohnsonAlgorithm {
-    /// Run Johnson's algorithm and return the optimal sequence (job ids).
-    pub fn sequence(jobs: &[FlowShopJob]) -> Vec<usize> {
-        let n = jobs.len();
-        if n == 0 {
-            return vec![];
+    fn check(jobs: &[FlowShopJob]) -> Result<(), SchedulingError> {
+        for j in jobs {
+            check::time(j.time_a)?;
+            check::time(j.time_b)?;
         }
-        let mut front = Vec::new();
-        let mut back = Vec::new();
-        let mut remaining: Vec<usize> = (0..n).collect();
-
-        while !remaining.is_empty() {
-            // Find job with minimum processing time across both machines
-            let (min_idx, min_pos) = remaining
-                .iter()
-                .map(|&i| {
-                    let ta = jobs[i].time_a;
-                    let tb = jobs[i].time_b;
-                    if ta <= tb {
-                        (i, 'a')
-                    } else {
-                        (i, 'b')
-                    }
-                })
-                .min_by(|a, b| {
-                    let va = if a.1 == 'a' {
-                        jobs[a.0].time_a
-                    } else {
-                        jobs[a.0].time_b
-                    };
-                    let vb = if b.1 == 'a' {
-                        jobs[b.0].time_a
-                    } else {
-                        jobs[b.0].time_b
-                    };
-                    va.partial_cmp(&vb).unwrap()
-                })
-                .unwrap();
-
-            if min_pos == 'a' {
-                front.push(jobs[min_idx].id);
-            } else {
-                back.push(jobs[min_idx].id);
-            }
-            remaining.retain(|&x| x != min_idx);
-        }
-
-        front.extend(back.into_iter().rev());
-        front
+        check::unique(jobs.iter().map(|j| j.id))
     }
 
-    /// Compute the makespan for a given sequence on a 2-machine flow shop.
+    /// The job ids in an order with the least makespan (Johnson, 1954).
+    pub fn sequence(jobs: &[FlowShopJob]) -> Result<Vec<usize>, SchedulingError> {
+        Self::check(jobs)?;
+        // Jobs quicker on A go first, shortest A first; the rest go last,
+        // longest B first.
+        let (mut front, mut back): (Vec<_>, Vec<_>) =
+            jobs.iter().partition(|j| j.time_a <= j.time_b);
+        front.sort_by(|a, b| a.time_a.total_cmp(&b.time_a));
+        back.sort_by(|a, b| b.time_b.total_cmp(&a.time_b));
+        Ok(front.iter().chain(&back).map(|j| j.id).collect())
+    }
+
+    /// The makespan of running the job ids in `sequence`. NaN if an id is not
+    /// a job or a time is not valid.
     pub fn makespan(jobs: &[FlowShopJob], sequence: &[usize]) -> f64 {
-        let job_map: std::collections::HashMap<usize, &FlowShopJob> =
-            jobs.iter().map(|j| (j.id, j)).collect();
+        if Self::check(jobs).is_err() {
+            return f64::NAN;
+        }
+        let by_id: HashMap<usize, &FlowShopJob> = jobs.iter().map(|j| (j.id, j)).collect();
         let mut time_a: f64 = 0.0;
         let mut time_b: f64 = 0.0;
-        for &jid in sequence {
-            let job = job_map[&jid];
+        for id in sequence {
+            let Some(job) = by_id.get(id) else {
+                return f64::NAN;
+            };
             time_a += job.time_a;
             time_b = time_b.max(time_a) + job.time_b;
         }
         time_b
     }
 
-    /// Run Johnson's algorithm and return a full schedule.
-    pub fn schedule(jobs: &[FlowShopJob]) -> Schedule {
-        let seq = Self::sequence(jobs);
-        let job_map: std::collections::HashMap<usize, &FlowShopJob> =
-            jobs.iter().map(|j| (j.id, j)).collect();
-
+    /// The Johnson schedule: machine 0 is A, machine 1 is B.
+    pub fn schedule(jobs: &[FlowShopJob]) -> Result<Schedule, SchedulingError> {
+        let by_id: HashMap<usize, &FlowShopJob> = jobs.iter().map(|j| (j.id, j)).collect();
         let mut schedule = Schedule::new(2);
         let mut time_a: f64 = 0.0;
         let mut time_b: f64 = 0.0;
-
-        for &jid in &seq {
-            let job = job_map[&jid];
+        for id in Self::sequence(jobs)? {
+            let job = by_id.get(&id).ok_or(SchedulingError::Unknown(id))?;
             let start_a = time_a;
-            let end_a = start_a + job.time_a;
-            schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: jid,
-                start_time: start_a,
-                end_time: end_a,
-                machine: 0,
-            });
-            let start_b = time_b.max(end_a);
-            let end_b = start_b + job.time_b;
-            schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: jid,
-                start_time: start_b,
-                end_time: end_b,
-                machine: 1,
-            });
-            time_a = end_a;
-            time_b = end_b;
+            time_a += job.time_a;
+            let start_b = time_b.max(time_a);
+            time_b = start_b + job.time_b;
+            for (start_time, end_time, machine) in [(start_a, time_a, 0), (start_b, time_b, 1)] {
+                schedule.scheduled_jobs.push(ScheduledJob {
+                    job_id: id,
+                    start_time,
+                    end_time,
+                    machine,
+                });
+            }
         }
-        schedule
+        check::finished(schedule)
     }
 }

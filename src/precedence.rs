@@ -1,9 +1,13 @@
-use crate::job::{Job, Schedule, ScheduledJob};
+use crate::check;
+use crate::error::SchedulingError;
+use crate::job::{Job, Schedule};
+use std::collections::VecDeque;
 
-/// Scheduling with precedence constraints.
+/// Precedence-constrained scheduling.
 pub struct PrecedenceScheduler;
 
-/// A precedence constraint: job `before` must complete before job `after` can start.
+/// Precedence constraint: job index `before` must finish before job index
+/// `after` starts.
 #[derive(Debug, Clone)]
 pub struct PrecedenceConstraint {
     pub before: usize,
@@ -11,153 +15,94 @@ pub struct PrecedenceConstraint {
 }
 
 impl PrecedenceScheduler {
-    /// Topological sort respecting precedence constraints.
-    /// Returns job indices in a valid order.
-    pub fn topological_sort(n: usize, constraints: &[PrecedenceConstraint]) -> Vec<usize> {
-        let mut in_degree = vec![0usize; n];
-        let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
-
+    /// An order of `0..n` that respects the constraints.
+    pub fn topological_sort(
+        n: usize,
+        constraints: &[PrecedenceConstraint],
+    ) -> Result<Vec<usize>, SchedulingError> {
+        if n > MAX_NODES {
+            return Err(SchedulingError::TooLarge);
+        }
+        let mut waiting = vec![0usize; n];
+        let mut next: Vec<Vec<usize>> = vec![Vec::new(); n];
         for c in constraints {
-            successors[c.before].push(c.after);
-            in_degree[c.after] += 1;
-        }
-
-        let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-        for i in 0..n {
-            if in_degree[i] == 0 {
-                queue.push_back(i);
+            let worst = c.before.max(c.after);
+            if worst >= n {
+                return Err(SchedulingError::Unknown(worst));
             }
+            next[c.before].push(c.after);
+            waiting[c.after] += 1;
         }
-
-        let mut result = Vec::with_capacity(n);
-        while let Some(node) = queue.pop_front() {
-            result.push(node);
-            for &succ in &successors[node] {
-                in_degree[succ] -= 1;
-                if in_degree[succ] == 0 {
-                    queue.push_back(succ);
+        let mut queue: VecDeque<usize> = (0..n).filter(|&i| waiting[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = queue.pop_front() {
+            order.push(i);
+            for &j in &next[i] {
+                waiting[j] -= 1;
+                if waiting[j] == 0 {
+                    queue.push_back(j);
                 }
             }
         }
-
-        assert_eq!(result.len(), n, "Cycle detected in precedence constraints");
-        result
+        if order.len() == n {
+            Ok(order)
+        } else {
+            Err(SchedulingError::Cycle)
+        }
     }
 
-    /// Schedule jobs on a single machine respecting precedence constraints.
-    /// Uses topological ordering.
-    pub fn schedule(jobs: &[Job], constraints: &[PrecedenceConstraint]) -> Schedule {
-        let order = Self::topological_sort(jobs.len(), constraints);
-        let mut schedule = Schedule::new(1);
+    /// Runs the jobs in topological order on one machine.
+    pub fn schedule(
+        jobs: &[Job],
+        constraints: &[PrecedenceConstraint],
+    ) -> Result<Schedule, SchedulingError> {
+        let order = Self::topological_sort(jobs.len(), constraints)?;
+        crate::BranchAndBound::schedule_from_sequence(jobs, &order)
+    }
+
+    /// Whenever the machine is free it takes the shortest job whose
+    /// predecessors are done, preferring released ones. A heuristic: it need
+    /// not be optimal.
+    pub fn schedule_spt_with_precedence(
+        jobs: &[Job],
+        constraints: &[PrecedenceConstraint],
+    ) -> Result<Schedule, SchedulingError> {
+        check::jobs(jobs.iter())?;
+        Self::topological_sort(jobs.len(), constraints)?;
+        let mut done = vec![false; jobs.len()];
+        let mut order = Vec::with_capacity(jobs.len());
         let mut t: f64 = 0.0;
-        for idx in order {
-            let job = &jobs[idx];
-            let start = t.max(job.release_date.unwrap_or(0.0));
-            let end = start + job.processing_time;
-            schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: job.id,
-                start_time: start,
-                end_time: end,
-                machine: 0,
-            });
-            t = end;
+        while order.len() < jobs.len() {
+            let next = (0..jobs.len())
+                .filter(|&i| !done[i])
+                .filter(|&i| constraints.iter().all(|c| c.after != i || done[c.before]))
+                .map(|i| (jobs[i].release_date.unwrap_or(0.0).max(t), i))
+                .min_by(|a, b| {
+                    a.0.total_cmp(&b.0).then(
+                        jobs[a.1]
+                            .processing_time
+                            .total_cmp(&jobs[b.1].processing_time),
+                    )
+                });
+            let Some((start, i)) = next else {
+                return Err(SchedulingError::Cycle);
+            };
+            t = start + jobs[i].processing_time;
+            done[i] = true;
+            order.push(i);
         }
-        schedule
+        crate::BranchAndBound::schedule_from_sequence(jobs, &order)
     }
 
-    /// Schedule with precedence constraints using a priority rule within the topological order.
-    /// At each step, among all ready jobs (all predecessors completed), pick the one
-    /// with the highest priority according to SPT.
-    pub fn schedule_spt_with_precedence(jobs: &[Job], constraints: &[PrecedenceConstraint]) -> Schedule {
-        let n = jobs.len();
-        let mut in_degree = vec![0usize; n];
-        let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
-
-        for c in constraints {
-            successors[c.before].push(c.after);
-            in_degree[c.after] += 1;
-        }
-
-        // Use a binary heap for SPT ordering among ready jobs
-        let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<(std::cmp::Reverse<OrderedFloat>, usize)>> =
-            std::collections::BinaryHeap::new();
-
-        for i in 0..n {
-            if in_degree[i] == 0 {
-                ready.push(std::cmp::Reverse((
-                    std::cmp::Reverse(OrderedFloat(jobs[i].processing_time)),
-                    i,
-                )));
-            }
-        }
-
-        let mut schedule = Schedule::new(1);
-        let mut t: f64 = 0.0;
-
-        while let Some(std::cmp::Reverse((_, idx))) = ready.pop() {
-            let job = &jobs[idx];
-            let start = t.max(job.release_date.unwrap_or(0.0));
-            let end = start + job.processing_time;
-            schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: job.id,
-                start_time: start,
-                end_time: end,
-                machine: 0,
-            });
-            t = end;
-
-            for &succ in &successors[idx] {
-                in_degree[succ] -= 1;
-                if in_degree[succ] == 0 {
-                    ready.push(std::cmp::Reverse((
-                        std::cmp::Reverse(OrderedFloat(jobs[succ].processing_time)),
-                        succ,
-                    )));
-                }
-            }
-        }
-
-        schedule
-    }
-
-    /// Check if a given sequence respects all precedence constraints.
+    /// Whether `sequence` holds each constrained pair in the right order.
     pub fn is_valid_sequence(sequence: &[usize], constraints: &[PrecedenceConstraint]) -> bool {
-        let pos: std::collections::HashMap<usize, usize> = sequence
+        let pos: std::collections::HashMap<usize, usize> =
+            sequence.iter().enumerate().map(|(i, &j)| (j, i)).collect();
+        constraints
             .iter()
-            .enumerate()
-            .map(|(i, &j)| (j, i))
-            .collect();
-        for c in constraints {
-            let p_before = pos.get(&c.before).copied().unwrap_or(usize::MAX);
-            let p_after = pos.get(&c.after).copied().unwrap_or(usize::MAX);
-            if p_before >= p_after {
-                return false;
-            }
-        }
-        true
+            .all(|c| matches!((pos.get(&c.before), pos.get(&c.after)), (Some(a), Some(b)) if a < b))
     }
 }
 
-/// Wrapper for f64 to enable Ord-based sorting.
-#[derive(Debug, Clone, Copy)]
-struct OrderedFloat(f64);
-
-impl Eq for OrderedFloat {}
-
-impl PartialEq for OrderedFloat {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl PartialOrd for OrderedFloat {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.0.partial_cmp(&other.0)
-    }
-}
-
-impl Ord for OrderedFloat {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.partial_cmp(other).unwrap()
-    }
-}
+/// The most nodes `topological_sort` accepts.
+const MAX_NODES: usize = 1_000_000;

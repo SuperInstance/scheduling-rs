@@ -1,64 +1,50 @@
-use crate::job::{Job, Schedule, ScheduledJob};
+use crate::check;
+use crate::error::SchedulingError;
+use crate::job::{Job, Schedule};
 use crate::priority::{self, PriorityRule};
 
-/// Single-machine scheduler.
+/// Single-machine scheduler using dispatching rules.
 pub struct SingleMachineScheduler;
 
 impl SingleMachineScheduler {
-    /// Schedule jobs on a single machine using the given priority rule.
-    pub fn schedule(jobs: &[Job], rule: PriorityRule) -> Schedule {
-        let order = priority::apply_rule(jobs, rule);
-        let mut schedule = Schedule::new(1);
-        let mut t: f64 = 0.0;
-        for idx in order {
-            let job = &jobs[idx];
-            let release = job.release_date.unwrap_or(0.0);
-            let start = t.max(release);
-            let end = start + job.processing_time;
-            schedule.scheduled_jobs.push(ScheduledJob {
-                job_id: job.id,
-                start_time: start,
-                end_time: end,
-                machine: 0,
-            });
-            t = end;
-        }
-        schedule
+    /// Runs the jobs in the order `rule` gives. A job that is next but not yet
+    /// released is waited for.
+    pub fn schedule(jobs: &[Job], rule: PriorityRule) -> Result<Schedule, SchedulingError> {
+        check::jobs(jobs.iter())?;
+        crate::BranchAndBound::schedule_from_sequence(jobs, &priority::apply_rule(jobs, rule))
     }
 
-    /// Compute total completion time for a given job order (indices).
+    /// Completion time of each job when run in `order`, or `None` if `order`
+    /// holds an index that is not a job.
+    fn completions<'a>(jobs: &'a [Job], order: &[usize]) -> Option<Vec<(&'a Job, f64)>> {
+        let mut t = 0.0_f64;
+        order
+            .iter()
+            .map(|&i| {
+                let job = jobs.get(i)?;
+                t = t.max(job.release_date.unwrap_or(0.0)) + job.processing_time;
+                Some((job, t))
+            })
+            .collect()
+    }
+
+    /// Sum of completion times for job indices in `order`. NaN if not known.
     pub fn total_completion_time(jobs: &[Job], order: &[usize]) -> f64 {
-        let mut t = 0.0;
-        let mut total = 0.0;
-        for &idx in order {
-            t += jobs[idx].processing_time;
-            total += t;
-        }
-        total
+        Self::completions(jobs, order).map_or(f64::NAN, |c| c.iter().map(|x| x.1).sum())
     }
 
-    /// Compute total weighted completion time for a given order.
+    /// Sum of weight times completion time. NaN if not known.
     pub fn total_weighted_completion_time(jobs: &[Job], order: &[usize]) -> f64 {
-        let mut t = 0.0;
-        let mut total = 0.0;
-        for &idx in order {
-            t += jobs[idx].processing_time;
-            total += t * jobs[idx].weight;
-        }
-        total
+        Self::completions(jobs, order)
+            .map_or(f64::NAN, |c| c.iter().map(|x| x.0.weight * x.1).sum())
     }
 
-    /// Compute maximum lateness for a given order.
+    /// The largest completion time minus due date, negative if all are early.
+    /// 0 if no job has a due date. NaN if not known.
     pub fn max_lateness(jobs: &[Job], order: &[usize]) -> f64 {
-        let mut t = 0.0;
-        let mut max_l = 0.0_f64;
-        for &idx in order {
-            let job = &jobs[idx];
-            t += job.processing_time;
-            if let Some(dd) = job.due_date {
-                max_l = max_l.max(t - dd);
-            }
-        }
-        max_l
+        let Some(done) = Self::completions(jobs, order) else {
+            return f64::NAN;
+        };
+        crate::job::largest(done.iter().filter_map(|(j, c)| j.due_date.map(|d| c - d)))
     }
 }

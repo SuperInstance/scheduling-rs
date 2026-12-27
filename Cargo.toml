@@ -7,6 +7,11 @@ exclude = ["AGENT.md", "ARCHITECTURE.md", "GETTING_STARTED.md", "PLUG_AND_PLAY.m
 repository = "https://github.com/SuperInstance/scheduling-rs"
 description = "Scheduling algorithms in Rust — job scheduling, flow shop, branch and bound, priority rules, fleet scheduling"
 
+homepage = "https://github.com/SuperInstance/scheduling-rs"
+documentation = "https://docs.rs/scheduling-rs"
+readme = "README.md"
+keywords = ["scheduling", "math", "algorithms"]
+categories = ["mathematics", "algorithms"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 

@@ -1,6 +1,6 @@
 [package]
 name = "scheduling-rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 exclude = ["AGENT.md", "ARCHITECTURE.md", "GETTING_STARTED.md", "PLUG_AND_PLAY.md", "memory/"]
